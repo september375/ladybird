@@ -1,0 +1,101 @@
+
+name: Build Ladybird Windows
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 360
+
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+      BUILD_PRESET: Release
+      CC: clang-cl
+      CXX: clang-cl
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Visual Studio
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          choco install pkgconfiglite nasm ninja -y
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.0'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: 'qtpositioning qtmultimedia'
+          cache: true
+
+      - name: Verify build tools
+        shell: cmd
+        run: |
+          clang-cl --version
+          cmake --version
+          ninja --version
+          rustc --version
+          cargo --version
+          python --version
+
+      - name: Build Ladybird
+        shell: cmd
+        run: |
+          set CMAKE_PREFIX_PATH=%QT_ROOT_DIR%
+          py Meta\ladybird.py build
+
+      - name: Package Ladybird
+        shell: pwsh
+        run: |
+          cmake --install Build/release --prefix "$PWD/dist"
+          $exe = Get-ChildItem dist -Recurse -Filter Ladybird.exe | Select-Object -First 1
+          if (!$exe) {
+            throw "Ladybird.exe not found"
+          }
+          windeployqt --release $exe.FullName
+          if ($LASTEXITCODE -ne 0) {
+            throw "Qt deployment failed"
+          }
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ladybird-Windows-x64
+          path: dist/
+          compression-level: 6
+          if-no-files-found: error
+
+      - name: Upload build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Build-Diagnostics
+          path: |
+            Build/**/CMakeCache.txt
+            Build/**/CMakeConfigureLog.yaml
+            Build/**/*.log
+          if-no-files-found: warn
